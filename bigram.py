@@ -8,13 +8,11 @@ block_size = 8
 max_iters = 3000
 eval_interval = 300 
 learning_rate = 1e-3
-device = 'mps' if torch.backends.mps.is_available() else 'cpu'
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
 eval_iters = 200
 # -----------------
 
 torch.manual_seed(1337)
-
-# wget ___
 
 with open('input.txt', 'r', encoding='utf-8') as f:
     text = f.read()
@@ -42,26 +40,54 @@ def get_batch(split):
     ix = torch.randint(len(data) - block_size, (batch_size, ))
     x = torch.stack([data[idx:idx + block_size] for idx in ix])
     y = torch.stack([data[idx + 1:idx + block_size + 1] for idx in ix])
-
+    x, y = x.to(device), y.to(device)
     return x, y
-
-x_data, y_data = get_batch('train')
-
-for b in range(batch_size):
-    for t in range(block_size):
-        context = x_data[b, :t + 1]
-        target = y_data[b,t]
-        # print(f"when input is {context.tolist()} the target is: {target}")
 
 class BigramLanguageModel(nn.Module):
     def __init__(self, vocab_size):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, vocab_size)
     
-    def forward(self, idx, targets):
+    def forward(self, idx, targets=None):
         logits = self.token_embedding_table(idx) # automatically calls nn.Module.__call__() which internally calls foward() -> this does an embedding/weight lookup for each integer in tensor idx
         # logits has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
         
-        return logits
+        if (targets is None):
+            loss = None
+        else:
+            B, T, C = logits.shape
+            logits = logits.view(B*T, C)
+            targets = targets.view(B*T)
+            
+            loss = F.cross_entropy(logits, targets)
         
+        return logits, loss
+    
+    def generate(self, idx, max_new_tokens):
+        for _ in range(max_new_tokens):
+            logits, loss = self.forward(idx)
+            last_logits = logits[:, -1, :] # dimension (B, C)
+            probs = F.softmax(last_logits, dim=-1)
+            idx_next = torch.multinomial(probs, num_samples = 1) # (B, 1)
+            
+            idx = torch.cat((idx, idx_next), dim=1) # (B, T+1)
+        
+        return idx
+
+model = BigramLanguageModel(vocab_size)
+m = model.to(device)
+
+# create pytorch optimizer
+optimizer = torch.optim.AdamW(m.parameters(), lr=1e-3)
+
+for iter in range(max_iters):
+    x_data, y_data = get_batch('train')
+    logits, loss = m(x_data, y_data)
+    optimizer.zero_grad(set_to_none=True)
+    loss.backward()
+    optimizer.step()
+
+starting_context = torch.zeros((1, 1), dtype=torch.long)
+print(decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())) 
+    
         
