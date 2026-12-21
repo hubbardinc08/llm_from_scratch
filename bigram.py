@@ -9,7 +9,7 @@ max_iters = 3000
 eval_interval = 300 
 learning_rate = 1e-3
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-eval_iters = 200
+eval_iters = 1000000
 # -----------------
 
 torch.manual_seed(1337)
@@ -78,7 +78,8 @@ model = BigramLanguageModel(vocab_size)
 m = model.to(device)
 
 # create pytorch optimizer
-optimizer = torch.optim.AdamW(m.parameters(), lr=1e-3)
+optimizer = torch.optim.AdamW(m.parameters(), lr=learning_rate)
+print(f"currently using device: {device}")
 
 for iter in range(max_iters):
     x_data, y_data = get_batch('train')
@@ -88,6 +89,7 @@ for iter in range(max_iters):
     optimizer.step()
 
 starting_context = torch.zeros((1, 1), dtype=torch.long)
+starting_context = starting_context.to(device)
 print(decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())) 
     
         
