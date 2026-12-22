@@ -9,7 +9,7 @@ max_iters = 3000
 eval_interval = 300 
 learning_rate = 1e-3
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-eval_iters = 1000
+eval_iters = 200
 n_embd = 32
 # -----------------
 
@@ -58,12 +58,38 @@ def estimate_loss():
     model.train() # sets the model to train phase
     return out
 
+# creating a new attention head class
+class Head(nn.Module):
+    tril: torch.Tensor
+    # creating just one head of self-attention
+    def __init__(self, head_size):
+        super().__init__()
+        self.key = nn.Linear(n_embd, head_size, bias=False)
+        self.query = nn.Linear(n_embd, head_size, bias=False)
+        self.value = nn.Linear(n_embd, head_size, bias=False)
+        self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size))) # dims are block_size x block_size because for next token pred we only need the block_size tokens
+        
+    def forward(self, x):
+        B, T, C = x.shape
+        k = self.key(x)
+        q = self.query(x)
+        
+        weights = q @ k.tranpose(-2, -1) / (k.shape[-1] ** 0.5)
+        weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
+        weights = F.softmax(weights, dim=-1)
+        
+        v = self.value(x)
+        out = weights @ v
+        return out
+    
+
 class BigramLanguageModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
         self.position_embedding_table = nn.Embedding(block_size, n_embd)
         self.lm_head = nn.Linear(n_embd, vocab_size)
+        self.sa_head = Head(n_embd)
     
     def forward(self, idx, targets=None):
         B, T = idx.shape
@@ -73,6 +99,7 @@ class BigramLanguageModel(nn.Module):
         position_embed = self.position_embedding_table(torch.arange(T, device=device)) # (T, C)
         # logits has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
         x = token_embed + position_embed # (B, T, C), broadcasts the position embedding to all batches
+        x = self.sa_head(x)
         logits = self.lm_head(x) # (B, T, vocab_size)
         
         if (targets is None):
@@ -88,7 +115,8 @@ class BigramLanguageModel(nn.Module):
     
     def generate(self, idx, max_new_tokens):
         for _ in range(max_new_tokens):
-            logits, loss = self.forward(idx)
+            cropped_idx = idx[:, -block_size:]
+            logits, loss = self.forward(cropped_idx)
             last_logits = logits[:, -1, :] # dimension (B, C)
             probs = F.softmax(last_logits, dim=-1)
             idx_next = torch.multinomial(probs, num_samples = 1) # (B, 1)
