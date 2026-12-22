@@ -82,14 +82,59 @@ class Head(nn.Module):
         out = weights @ v
         return out
     
+class MultiHeadAttention(nn.Module):
+    def __init__(self, num_heads, head_size):
+        super().__init__()
+        self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
+        self.proj = nn.Linear(n_embd, n_embd)
+    
+    def forward(self, x):
+        pre_out = torch.cat([h(x) for h in self.heads], dim=-1)
+        out = self.proj(pre_out)
+        return out
+    
+
+class FeedForward(nn.Module):
+    def __init__(self, n_embd):
+        super().__init__()
+        self.net = nn.Sequential( # nn.Sequential typically used for sequential operations like MLP which does Linear --> nonlinear transformation
+            nn.Linear(n_embd, n_embd * 4, bias=True), # can play with this later?
+            nn.ReLU(),
+            nn.Linear(n_embd * 4, n_embd, bias=True)
+            
+        )
+        
+    def forward(self, x):
+        return self.net(x)
+
+class Block(nn.Module):
+    def __init__(self, n_embd, n_head):
+        super().__init__()
+        head_size = n_embd // n_head
+        self.sa = MultiHeadAttention(n_head, head_size)
+        self.ffwd = FeedForward(n_embd)
+    
+    def forward(self, x):
+        x = x + self.sa(x)
+        x = x + self.ffwd(x)
+        return x
+    
 
 class BigramLanguageModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
         self.position_embedding_table = nn.Embedding(block_size, n_embd)
+        self.blocks = nn.Sequential(
+            Block(n_embd, n_head=4),
+            Block(n_embd, n_head=4),
+            Block(n_embd, n_head=4),
+        )
+        # self.sa_head = Head(n_embd)
+        # self.sa_heads = MultiHeadAttention(num_heads, n_embd // num_heads)
+        # self.ffwd = FeedForward(n_embd)
         self.lm_head = nn.Linear(n_embd, vocab_size)
-        self.sa_head = Head(n_embd)
+        
     
     def forward(self, idx, targets=None):
         B, T = idx.shape
@@ -99,7 +144,9 @@ class BigramLanguageModel(nn.Module):
         position_embed = self.position_embedding_table(torch.arange(T, device=device)) # (T, C)
         # logits has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
         x = token_embed + position_embed # (B, T, C), broadcasts the position embedding to all batches
-        x = self.sa_head(x)
+        x = self.blocks(x)
+        # x = self.sa_heads(x)
+        # x = self.ffwd(x)
         logits = self.lm_head(x) # (B, T, vocab_size)
         
         if (targets is None):
