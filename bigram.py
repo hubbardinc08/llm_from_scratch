@@ -9,7 +9,8 @@ max_iters = 3000
 eval_interval = 300 
 learning_rate = 1e-3
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-eval_iters = 1000000
+eval_iters = 1000
+n_embd = 32
 # -----------------
 
 torch.manual_seed(1337)
@@ -43,14 +44,36 @@ def get_batch(split):
     x, y = x.to(device), y.to(device)
     return x, y
 
+@torch.no_grad()
+def estimate_loss():
+    out = {}
+    model.eval() # sets the model to eval phase
+    for split in ['train', 'val']:
+        losses = torch.zeros(eval_iters)
+        for k in range(eval_iters):
+            X, Y = get_batch(split)
+            logits, loss = model(X, Y)
+            losses[k] = loss.item()
+        out[split] = losses.mean()
+    model.train() # sets the model to train phase
+    return out
+
 class BigramLanguageModel(nn.Module):
-    def __init__(self, vocab_size):
+    def __init__(self):
         super().__init__()
-        self.token_embedding_table = nn.Embedding(vocab_size, vocab_size)
+        self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+        self.position_embedding_table = nn.Embedding(block_size, n_embd)
+        self.lm_head = nn.Linear(n_embd, vocab_size)
     
     def forward(self, idx, targets=None):
-        logits = self.token_embedding_table(idx) # automatically calls nn.Module.__call__() which internally calls foward() -> this does an embedding/weight lookup for each integer in tensor idx
+        B, T = idx.shape
+        # token_embed has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
+        # position_embed has dimension (T, C) since it's a lookup table for each position in the sequence
+        token_embed = self.token_embedding_table(idx) # automatically calls nn.Module.__call__() which internally calls foward() -> this does an embedding/weight lookup for each integer in tensor idx
+        position_embed = self.position_embedding_table(torch.arange(T, device=device)) # (T, C)
         # logits has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
+        x = token_embed + position_embed # (B, T, C), broadcasts the position embedding to all batches
+        logits = self.lm_head(x) # (B, T, vocab_size)
         
         if (targets is None):
             loss = None
@@ -74,7 +97,7 @@ class BigramLanguageModel(nn.Module):
         
         return idx
 
-model = BigramLanguageModel(vocab_size)
+model = BigramLanguageModel()
 m = model.to(device)
 
 # create pytorch optimizer
@@ -82,6 +105,10 @@ optimizer = torch.optim.AdamW(m.parameters(), lr=learning_rate)
 print(f"currently using device: {device}")
 
 for iter in range(max_iters):
+    if (iter % eval_interval == 0) or (iter == max_iters - 1):
+        losses = estimate_loss()
+        print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+    
     x_data, y_data = get_batch('train')
     logits, loss = m(x_data, y_data)
     optimizer.zero_grad(set_to_none=True)
