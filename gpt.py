@@ -120,8 +120,12 @@ class Block(nn.Module):
         head_size = n_embd // n_head
         self.sa = MultiHeadAttention(n_head, head_size)
         self.ffwd = FeedForward(n_embd)
-        self.ln1 = nn.LayerNorm(n_embd)
-        self.ln2 = nn.LayerNorm(n_embd)
+        # self.ln1 = nn.LayerNorm(n_embd)
+        # self.ln2 = nn.LayerNorm(n_embd)
+        
+         # trying out RMSNorm instead of LayerNorm
+        self.ln1 = nn.RMSNorm(n_embd)
+        self.ln2 = nn.RMSNorm(n_embd)
     
     def forward(self, x):
         x = x + self.sa(self.ln1(x))
