@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+from rope import compute_angles, apply_rotary_embedding
 
 # hyperparameters
 batch_size = 64
@@ -14,6 +15,9 @@ n_embd = 384
 n_head = 6
 n_layer = 6
 dropout = 0.2
+
+use_absolute_pe = False
+use_rope = True
 # -----------------
 
 torch.manual_seed(1337)
@@ -63,7 +67,11 @@ def estimate_loss():
 
 # creating a new attention head class
 class Head(nn.Module):
+    # do type-checking since Pylance may not know that these are tensors
     tril: torch.Tensor
+    angles: torch.Tensor
+    
+    
     # creating just one head of self-attention
     def __init__(self, head_size):
         super().__init__()
@@ -71,6 +79,11 @@ class Head(nn.Module):
         self.query = nn.Linear(n_embd, head_size, bias=False)
         self.value = nn.Linear(n_embd, head_size, bias=False)
         self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size))) # dims are block_size x block_size because for next token pred we only need the block_size tokens
+        
+        self.register_buffer(
+            'angles',
+            compute_angles(block_size, head_size)
+        )
         
         self.dropout = nn.Dropout(dropout)
         
@@ -80,6 +93,11 @@ class Head(nn.Module):
         q = self.query(x)
         
         # add in RoPE here
+        
+        if (use_rope):
+            angles = self.angles[:T]
+            q = apply_rotary_embedding(q, self.angles)
+            k = apply_rotary_embedding(k, self.angles)
         
         weights = q @ k.transpose(-2, -1) / (k.shape[-1] ** 0.5)
         weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
@@ -139,17 +157,10 @@ class BigramLanguageModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
-        self.position_embedding_table = nn.Embedding(block_size, n_embd)
-        # self.blocks = nn.Sequential(
-        #     Block(n_embd, n_head=4),
-        #     Block(n_embd, n_head=4),
-        #     Block(n_embd, n_head=4),
-        #     nn.LayerNorm(n_embd),
-        # )
+        if (use_absolute_pe):
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+        
         self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)]) # the * before lists helps unpack the elements
-        # self.sa_head = Head(n_embd)
-        # self.sa_heads = MultiHeadAttention(num_heads, n_embd // num_heads)
-        # self.ffwd = FeedForward(n_embd)
         self.lm_head = nn.Linear(n_embd, vocab_size)
         
     
@@ -158,9 +169,14 @@ class BigramLanguageModel(nn.Module):
         # token_embed has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
         # position_embed has dimension (T, C) since it's a lookup table for each position in the sequence
         token_embed = self.token_embedding_table(idx) # automatically calls nn.Module.__call__() which internally calls foward() -> this does an embedding/weight lookup for each integer in tensor idx
-        position_embed = self.position_embedding_table(torch.arange(T, device=device)) # (T, C)
+
+        if (use_absolute_pe):
+            position_embed = self.position_embedding_table(torch.arange(T, device=device)) # (T, C)  // removed to add rope embeddings
         # logits has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
-        x = token_embed + position_embed # (B, T, C), broadcasts the position embedding to all batches
+            x = token_embed + position_embed # (B, T, C), broadcasts the position embedding to all batches // removed for rope embeddings
+        else:
+            x = token_embed
+        
         x = self.blocks(x)
         # x = self.sa_heads(x)
         # x = self.ffwd(x)
