@@ -86,7 +86,6 @@ class Head(nn.Module):
     tril: torch.Tensor
     angles: torch.Tensor
     
-    
     # creating just one head of self-attention
     def __init__(self, head_size):
         super().__init__()
@@ -111,8 +110,8 @@ class Head(nn.Module):
         
         if (use_rope):
             angles = self.angles[:T]
-            q = apply_rotary_embedding(q, self.angles)
-            k = apply_rotary_embedding(k, self.angles)
+            q = apply_rotary_embedding(q, angles)
+            k = apply_rotary_embedding(k, angles)
         
         weights = q @ k.transpose(-2, -1) / (k.shape[-1] ** 0.5)
         weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
