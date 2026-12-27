@@ -12,10 +12,10 @@ eval_interval = 10
 learning_rate = 3e-4
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 eval_iters = 200
-n_embd = 384
+n_embd = 192
 n_head = 6
 n_layer = 6
-dropout = 0.2
+dropout = 0.3
 
 use_absolute_pe = False
 use_rope = True
@@ -230,6 +230,9 @@ train_losses = []
 val_losses = []
 val_steps = []
 
+best_val = float('inf')
+best_iter = 0
+
 for iter in range(max_iters):
     # if (iter % eval_interval == 0) or (iter == max_iters - 1):
     #     losses = estimate_loss()
@@ -237,8 +240,15 @@ for iter in range(max_iters):
     
     if iter % eval_interval == 0:
         val_loss = estimate_val_loss(num_batches=5)
+        print(f"val_loss: {val_loss}")
+        
         val_losses.append(val_loss)
         val_steps.append(iter)
+        
+        if (val_loss < best_val):
+            best_val = val_loss
+            best_iter = iter
+            torch.save(m.state_dict(), "best_model.pt")
     
     x_data, y_data = get_batch('train')
     logits, loss = m(x_data, y_data)
@@ -249,10 +259,22 @@ for iter in range(max_iters):
     loss.backward()
     optimizer.step()
 
+m.load_state_dict(torch.load("best_model.pt", map_location=device))
+m.eval()
+
+print(f"Best iteration: {best_iter}")
+print(f"Best validation loss: {best_val:.4f}")
+
 starting_context = torch.zeros((1, 1), dtype=torch.long)
 starting_context = starting_context.to(device)
-print(decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())) 
-    
+
+with torch.no_grad():
+    output = decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())
+
+with open("output.txt", "w", encoding="utf-8") as f:
+    f.write(output)
+
+print(output)
     
 # plotting
 plt.plot(range(1, max_iters + 1), train_losses, label='Train Loss', alpha=0.5)
