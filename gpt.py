@@ -79,6 +79,8 @@ class Head(nn.Module):
         k = self.key(x)
         q = self.query(x)
         
+        # add in RoPE here
+        
         weights = q @ k.transpose(-2, -1) / (k.shape[-1] ** 0.5)
         weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
         weights = F.softmax(weights, dim=-1)
