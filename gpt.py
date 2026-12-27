@@ -1,13 +1,14 @@
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+import matplotlib.pyplot as plt
 from rope import compute_angles, apply_rotary_embedding
 
 # hyperparameters
 batch_size = 64
 block_size = 256
-max_iters = 1500
-eval_interval = 500 
+max_iters = 400
+eval_interval = 10 
 learning_rate = 3e-4
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 eval_iters = 200
@@ -64,6 +65,20 @@ def estimate_loss():
         out[split] = losses.mean()
     model.train() # sets the model to train phase
     return out
+
+# making a faster validation algorithm
+@torch.no_grad()
+def estimate_val_loss(num_batches=5):
+    model.eval()
+    losses = []
+    
+    for _ in range(num_batches):
+        X, Y = get_batch('val')
+        _, loss = model(X, Y)
+        losses.append(loss.detach())
+    
+    model.train()
+    return torch.stack(losses).mean().item()
 
 # creating a new attention head class
 class Head(nn.Module):
@@ -212,13 +227,25 @@ m = model.to(device)
 optimizer = torch.optim.AdamW(m.parameters(), lr=learning_rate)
 print(f"currently using device: {device}")
 
+train_losses = []
+val_losses = []
+val_steps = []
+
 for iter in range(max_iters):
-    if (iter % eval_interval == 0) or (iter == max_iters - 1):
-        losses = estimate_loss()
-        print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+    # if (iter % eval_interval == 0) or (iter == max_iters - 1):
+    #     losses = estimate_loss()
+    #     print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+    
+    if iter % eval_interval == 0:
+        val_loss = estimate_val_loss(num_batches=5)
+        val_losses.append(val_loss)
+        val_steps.append(iter)
     
     x_data, y_data = get_batch('train')
     logits, loss = m(x_data, y_data)
+    
+    train_losses.append(loss.item())
+    
     optimizer.zero_grad(set_to_none=True)
     loss.backward()
     optimizer.step()
@@ -227,4 +254,12 @@ starting_context = torch.zeros((1, 1), dtype=torch.long)
 starting_context = starting_context.to(device)
 print(decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())) 
     
-        
+    
+# plotting
+plt.plot(range(1, max_iters + 1), train_losses, label='Train Loss', alpha=0.5)
+plt.plot(val_steps, val_losses, label='Validation Loss')
+plt.xlabel('Iteration')
+plt.ylabel('Cross Entropy Loss')
+plt.legend()
+plt.savefig('loss_curve.png')
+plt.show()
