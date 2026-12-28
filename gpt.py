@@ -101,26 +101,53 @@ class Head(nn.Module):
         
         self.dropout = nn.Dropout(dropout)
         
-    def forward(self, x):
+        self.k_cache = None
+        self.v_cache = None
+        
+    def forward(self, x, use_cache=False):
         B, T, C = x.shape
         k = self.key(x)
         q = self.query(x)
+        v = self.value(x)
         
-        # add in RoPE here
+        past_len = 0
+        
+        if use_cache and self.k_cache is not None:
+            past_len = self.k_cache.shape[1]
         
         if use_rope:
-            angles = self.angles[:T]
+            angles = self.angles[past_len:past_len + T]
             q = apply_rotary_embedding(q, angles)
             k = apply_rotary_embedding(k, angles)
-        
+            
+        if use_cache:
+            if self.k_cache is None:
+                self.k_cache = k
+            else:
+                self.k_cache = torch.cat((self.k_cache, k), dim=1)
+                
+            if self.v_cache is None:
+                self.v_cache = v
+            else:
+                self.v_cache = torch.cat((self.v_cache, v), dim=1)
+
+            k = self.k_cache
+            v = self.v_cache
+                
         weights = q @ k.transpose(-2, -1) / (k.shape[-1] ** 0.5)
-        weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
+        
+        mask = self.tril[past_len:past_len + T, :past_len + T]
+        
+        weights = weights.masked_fill(mask == 0, float('-inf'))
         weights = F.softmax(weights, dim=-1)
         weights = self.dropout(weights)
         
-        v = self.value(x)
         out = weights @ v
         return out
+    
+    def reset_cache(self):
+        self.k_cache = None
+        self.v_cache = None
     
 class MultiHeadAttention(nn.Module):
     def __init__(self, num_heads, head_size):
@@ -129,8 +156,8 @@ class MultiHeadAttention(nn.Module):
         self.proj = nn.Linear(n_embd, n_embd)
         self.dropout = nn.Dropout(dropout)
     
-    def forward(self, x):
-        pre_out = torch.cat([h(x) for h in self.heads], dim=-1)
+    def forward(self, x, use_cache=False):
+        pre_out = torch.cat([h(x, use_cache) for h in self.heads], dim=-1)
         out = self.dropout(self.proj(pre_out))
         return out
     
@@ -161,8 +188,8 @@ class Block(nn.Module):
         self.ln1 = nn.RMSNorm(n_embd)
         self.ln2 = nn.RMSNorm(n_embd)
     
-    def forward(self, x):
-        x = x + self.sa(self.ln1(x))
+    def forward(self, x, use_cache=False):
+        x = x + self.sa(self.ln1(x), use_cache)
         x = x + self.ffwd(self.ln2(x))
         return x
     
@@ -174,12 +201,17 @@ class GPTLanguageModel(nn.Module):
         if (use_absolute_pe):
             self.position_embedding_table = nn.Embedding(block_size, n_embd)
         
-        self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)]) # the * before lists helps unpack the elements
+        # self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)]) # the * before lists helps unpack the elements
+        self.blocks = nn.ModuleList([
+            Block(n_embd, n_head=n_head)
+            for _ in range(n_layer)
+        ])
+        
         self.lm_head = nn.Linear(n_embd, vocab_size)
         self.ln_f = nn.RMSNorm(n_embd)
         
     
-    def forward(self, idx, targets=None):
+    def forward(self, idx, targets=None, use_cache=False):
         B, T = idx.shape
         # token_embed has dimension (B, T, C) since idx has dimensions (B, T) and it appends the embedding dimension to the end
         # position_embed has dimension (T, C) since it's a lookup table for each position in the sequence
@@ -192,7 +224,8 @@ class GPTLanguageModel(nn.Module):
         else:
             x = token_embed
         
-        x = self.blocks(x)
+        for block in self.blocks:
+            x = block(x, use_cache=use_cache)
         # x = self.sa_heads(x)
         # x = self.ffwd(x)
         x = self.ln_f(x)
@@ -208,16 +241,27 @@ class GPTLanguageModel(nn.Module):
             loss = F.cross_entropy(logits, targets)
         
         return logits, loss
+        
+    def reset_cache(self):
+        for block in self.blocks:
+            for head in block.sa.heads:
+                head.reset_cache()
     
     def generate(self, idx, max_new_tokens):
+        self.reset_cache()
+        model_input = idx
+        
         for _ in range(max_new_tokens):
-            cropped_idx = idx[:, -block_size:]
-            logits, loss = self.forward(cropped_idx)
+            # cropped_idx = idx[:, -block_size:]
+            # logits, loss = self.forward(cropped_idx)
+            logits, loss = self.forward(model_input, use_cache=True)
             last_logits = logits[:, -1, :] # dimension (B, C)
             probs = F.softmax(last_logits, dim=-1)
             idx_next = torch.multinomial(probs, num_samples = 1) # (B, 1)
             
             idx = torch.cat((idx, idx_next), dim=1) # (B, T+1)
+            
+            model_input = idx_next
         
         return idx
 
@@ -270,7 +314,7 @@ print(f"Best validation loss: {best_val:.4f}")
 starting_context = torch.zeros((1, 1), dtype=torch.long, device=device)
 
 with torch.no_grad():
-    output = decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())
+    output = decode(m.generate(starting_context, max_new_tokens=100)[0].tolist())
 
 with open("output.txt", "w", encoding="utf-8") as f:
     f.write(output)
