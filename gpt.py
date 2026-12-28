@@ -94,10 +94,10 @@ class Head(nn.Module):
         
         # add in RoPE here
         
-        if (use_rope):
+        if use_rope:
             angles = self.angles[:T]
-            q = apply_rotary_embedding(q, self.angles)
-            k = apply_rotary_embedding(k, self.angles)
+            q = apply_rotary_embedding(q, angles)
+            k = apply_rotary_embedding(k, angles)
         
         weights = q @ k.transpose(-2, -1) / (k.shape[-1] ** 0.5)
         weights = weights.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
@@ -153,7 +153,7 @@ class Block(nn.Module):
         return x
     
 
-class BigramLanguageModel(nn.Module):
+class GPTLanguageModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
@@ -162,6 +162,7 @@ class BigramLanguageModel(nn.Module):
         
         self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)]) # the * before lists helps unpack the elements
         self.lm_head = nn.Linear(n_embd, vocab_size)
+        self.ln_f = nn.RMSNorm(n_embd)
         
     
     def forward(self, idx, targets=None):
@@ -180,6 +181,7 @@ class BigramLanguageModel(nn.Module):
         x = self.blocks(x)
         # x = self.sa_heads(x)
         # x = self.ffwd(x)
+        x = self.ln_f(x)
         logits = self.lm_head(x) # (B, T, vocab_size)
         
         if (targets is None):
@@ -205,7 +207,7 @@ class BigramLanguageModel(nn.Module):
         
         return idx
 
-model = BigramLanguageModel()
+model = GPTLanguageModel()
 m = model.to(device)
 
 # create pytorch optimizer
@@ -223,8 +225,13 @@ for iter in range(max_iters):
     loss.backward()
     optimizer.step()
 
-starting_context = torch.zeros((1, 1), dtype=torch.long)
-starting_context = starting_context.to(device)
-print(decode(m.generate(starting_context, max_new_tokens=300)[0].tolist())) 
+m.eval()
+
+starting_context = torch.zeros((1, 1), dtype=torch.long, device=device)
+
+with torch.no_grad():
+    generated = m.generate(starting_context, max_new_tokens=300)
+
+print(decode(generated[0].tolist()))
     
         
