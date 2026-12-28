@@ -1,5 +1,0 @@
-{
-    "peacock.remoteColor": "#215732",
-    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
-    "python.terminal.activateEnvironment": true
-}
