@@ -29,22 +29,23 @@ def apply_rotary_embedding(x, angles):
     rotated_x = torch.flatten(rotated_x, start_dim=-2, end_dim=-1)
     
     return rotated_x
-    
-q = torch.randn(1, 1, 8)
-k = torch.randn(1, 1, 8)
 
-angles = compute_angles(8, 8)
+if __name__ == "__main__":
+    q = torch.randn(1, 1, 8)
+    k = torch.randn(1, 1, 8)
 
-# Scenario 1: positions 1 and 4
-q1 = apply_rotary_embedding(q, angles[1:2])
-k1 = apply_rotary_embedding(k, angles[4:5])
+    angles = compute_angles(8, 8)
 
-# Scenario 2: positions 3 and 6
-q2 = apply_rotary_embedding(q, angles[3:4])
-k2 = apply_rotary_embedding(k, angles[6:7])
+    # Scenario 1: positions 1 and 4
+    q1 = apply_rotary_embedding(q, angles[1:2])
+    k1 = apply_rotary_embedding(k, angles[4:5])
 
-# Compute dot products
-score1 = q1 @ k1.transpose(-2, -1)
-score2 = q2 @ k2.transpose(-2, -1)
+    # Scenario 2: positions 3 and 6
+    q2 = apply_rotary_embedding(q, angles[3:4])
+    k2 = apply_rotary_embedding(k, angles[6:7])
 
-assert torch.allclose(score1, score2, atol=1e-6)
+    # Compute dot products
+    score1 = q1 @ k1.transpose(-2, -1)
+    score2 = q2 @ k2.transpose(-2, -1)
+
+    assert torch.allclose(score1, score2, atol=1e-6)
