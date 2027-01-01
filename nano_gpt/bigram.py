@@ -88,7 +88,8 @@ class BigramLanguageModel(nn.Module):
     
     def generate(self, idx, max_new_tokens):
         for _ in range(max_new_tokens):
-            logits, loss = self.forward(idx)
+            cropped_idx = idx[:, -block_size:] # position table only has block_size entries
+            logits, loss = self.forward(cropped_idx)
             last_logits = logits[:, -1, :] # dimension (B, C)
             probs = F.softmax(last_logits, dim=-1)
             idx_next = torch.multinomial(probs, num_samples = 1) # (B, 1)

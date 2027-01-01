@@ -250,11 +250,18 @@ class GPTLanguageModel(nn.Module):
     def generate(self, idx, max_new_tokens):
         self.reset_cache()
         model_input = idx
+        cache_len = 0
         
         for _ in range(max_new_tokens):
-            # cropped_idx = idx[:, -block_size:]
-            # logits, loss = self.forward(cropped_idx)
+            # the cache can't grow past block_size (RoPE angles and the mask only go that far),
+            # so once it would, rebuild it from the last block_size tokens
+            if cache_len + model_input.shape[1] > block_size:
+                self.reset_cache()
+                model_input = idx[:, -block_size:]
+                cache_len = 0
+            
             logits, loss = self.forward(model_input, use_cache=True)
+            cache_len += model_input.shape[1]
             last_logits = logits[:, -1, :] # dimension (B, C)
             probs = F.softmax(last_logits, dim=-1)
             idx_next = torch.multinomial(probs, num_samples = 1) # (B, 1)
