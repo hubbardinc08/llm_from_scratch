@@ -2,3 +2,9 @@
 __pycache__/
 .DS_Store
 .vscode/settings.json
+
+# GPT-2 datasets, logs and checkpoints (too large for GitHub)
+gpt2/edu_fineweb10B/
+gpt2/hellaswag/
+gpt2/log/
+gpt2/*.pt
